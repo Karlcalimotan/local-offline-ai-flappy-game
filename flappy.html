@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pixel Flap Clone</title>
+    <style>
+        /* Global styling to give it a retro, confined feel */
+        body {
+            background-color: #3c2e1f; /* Dark background color (like wood or earth) */
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+            overflow: hidden;
+            font-family: monospace, sans-serif; /* Monospace for retro text */
+        }
+
+        /* The canvas itself acts as the game screen */
+        #gameCanvas {
+            border: 4px solid #3a2b1d; /* Simulated border/frame */
+            box-shadow: 8px 8px 0 rgba(0, 0, 0, 0.5); /* Adds depth to the pixel frame look */
+            background-color: #70c5ce; /* Sky blue background color */
+            image-rendering: pixelated; /* Attempt to enforce crisp edges */
+        }
+
+        /* Styling for the game state overlay (optional, but good practice) */
+        .score {
+            position: absolute;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: #fff;
+            font-size: 48px;
+            text-shadow: 3px 3px #000;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="score" id="scoreDisplay">Score: 0</div>
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        // --- CANVAS SETUP AND CONSTANTS ---
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreDisplay = document.getElementById('scoreDisplay');
+
+        // Game Dimensions (Kept low for pixel aesthetic)
+        const GAME_WIDTH = 800;
+        const GAME_HEIGHT = 400;
+        canvas.width = GAME_WIDTH;
+        canvas.height = GAME_HEIGHT;
+
+        // Physics Constants
+        let GRAVITY = 0.5;
+        let JUMP_STRENGTH = -10;
+        let PIPE_SPEED = 3;
+        let PIPE_SPACING = 180; // Vertical distance between pipes
+        let GAP_SIZE = 120;     // Size of the playable gap
+
+        // --- GAME STATE VARIABLES ---
+        let bird = {
+            x: 50,
+            y: GAME_HEIGHT / 2 - 30,
+            radius: 20, // Using radius for collision detection simplicity
+            velocity: 0
+        };
+        let pipes = [];
+        let score = 0;
+        let gameRunning = true;
+
+        // --- OBJECT DRAWING FUNCTIONS (PIXEL ART STYLE) ---
+
+        /** Draws the bird as a simple yellow pixel block */
+        function drawBird() {
+            ctx.fillStyle = '#ffd700'; // Yellow/Gold
+            ctx.fillRect(bird.x, bird.y, 30, 30);
+
+            // Add simple "eye" detail for character
+            ctx.fillStyle = '#000000';
+            ctx.fillRect(bird.x + 5, bird.y + 5, 3, 3);
+        }
+
+        /** Draws a single pipe (Top and Bottom) */
+        function drawPipe(pipe) {
+            const pipeColor = '#4CAF50'; // Green for pipes
+
+            // Top Pipe segment
+            ctx.fillStyle = pipeColor;
+            ctx.fillRect(pipe.x, 0, 30, pipe.topHeight);
+
+            // Bottom Pipe segment
+            ctx.fillStyle = pipeColor;
+            ctx.fillRect(pipe.x, pipe.bottomY, 30, GAME_HEIGHT - pipe.bottomY);
+        }
+
+        /** Draws the ground/floor */
+        function drawGround() {
+             // Simple brown block for the floor (pixel style)
+            ctx.fillStyle = '#8B4513'; 
+            ctx.fillRect(0, GAME_HEIGHT - 20, GAME_WIDTH, 20);
+
+            // Optional: Draw a small pixelated texture detail on the ground
+            ctx.fillStyle = '#793d0f';
+            for (let i = 0; i < GAME_WIDTH; i += 10) {
+                ctx.fillRect(i, GAME_HEIGHT - 20, 2, 2);
+            }
+        }
+
+
+        // --- GAME MECHANICS ---
+
+        /** Handles the bird's jumping action */
+        function jump() {
+            if (!gameRunning) return;
+            bird.velocity = JUMP_STRENGTH;
+        }
+
+        /** Updates physics for the bird (gravity and movement) */
+        function updateBird() {
+            bird.velocity += GRAVITY;
+            bird.y += bird.velocity;
+
+            // Limit velocity to prevent massive jumps/falls
+            if (bird.velocity > 15) {
+                bird.velocity = 15;
+            }
+        }
+
+        /** Updates the position of all pipes and handles spawning */
+        function updatePipes() {
+            // Move existing pipes
+            for (let i = 0; i < pipes.length; i++) {
+                pipes[i].x -= PIPE_SPEED;
+
+                // Scoring check: If pipe passes bird's x position, increment score
+                if (!pipes[i].passed && pipes[i].x + 30 < bird.x) {
+                    score++;
+                    scoreDisplay.textContent = `Score: ${score}`;
+                    pipes[i].passed = true; // Mark as passed to prevent multiple scores
+                }
+            }
+
+            // Remove pipes that have moved off-screen
+            if (pipes.length > 0 && pipes[0].x < -30) {
+                pipes.shift();
+            }
+
+            // Spawn new pipe if the last one is far enough away
+            if (pipes.length === 0 || pipes[pipes.length - 1].x < GAME_WIDTH - 250) {
+                spawnPipe();
+            }
+        }
+
+
+        /** Creates a new set of top/bottom pipes */
+        function spawnPipe() {
+            // Calculate random height for the gap center point
+            const minTopHeight = 50;
+            const maxTopHeight = GAME_HEIGHT - GAP_SIZE - minTopHeight;
+
+            const topHeight = Math.floor(Math.random() * (maxTopHeight - minTopHeight)) + minTopHeight;
+            
+            // The bottom pipe starts where the gap ends: Top Height + Gap Size
+            const bottomYStart = topHeight + GAP_SIZE;
+
+            pipes.push({
+                x: GAME_WIDTH, // Start off-screen right
+                topHeight: topHeight,
+                bottomY: bottomYStart,
+                width: 30,
+                passed: false
+            });
+        }
+
+
+        /** Checks for collision with pipes or boundaries */
+        function checkCollision() {
+            // 1. Ground/Ceiling Collision
+            if (bird.y + 30 > GAME_HEIGHT - 20 || bird.y < 0) { // -20 is ground thickness
+                return true; 
+            }
+
+            // 2. Pipe Collision
+            for (let i = 0; i < pipes.length; i++) {
+                const pipe = pipes[i];
+
+                // Check X overlap
+                if (bird.x + 30 > pipe.x && bird.x < pipe.x + 30) {
+                    
+                    // Top collision check
+                    if (bird.y < pipe.topHeight) {
+                        return true; // Collision!
+                    }
+
+                    // Bottom collision check
+                    if (bird.y + 30 > pipe.bottomY) {
+                        return true; // Collision!
+                    }
+                }
+            }
+            return false; // No collision
+        }
+
+
+        /** Main Game Loop */
+        function gameLoop() {
+            if (!gameRunning) return;
+
+            // 1. Clear Canvas (Draw Background/Sky)
+            ctx.clearRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+            
+            // Resetting background to simulate the pixel art sky color
+            ctx.fillStyle = '#70c5ce'; 
+            ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+
+
+            // 2. Update Positions
+            updateBird();
+            updatePipes();
+
+            // 3. Collision Check
+            if (checkCollision()) {
+                gameOver();
+                return;
+            }
+
+            // 4. Drawing Phase
+            drawGround();
+            pipes.forEach(p => drawPipe(p));
+            drawBird();
+
+
+            // Loop next frame
+            requestAnimationFrame(gameLoop);
+        }
+
+
+        /** Ends the game and displays message */
+        function gameOver() {
+            gameRunning = false;
+            
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+            ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+
+            // Game Over Text (Simple pixel look)
+            ctx.font = "48px monospace";
+            ctx.textAlign = "center";
+            ctx.fillStyle = '#ff3333'; // Red color for failure
+            ctx.fillText("GAME OVER", GAME_WIDTH / 2, GAME_HEIGHT / 2 - 50);
+
+            ctx.font = "32px monospace";
+            ctx.fillStyle = '#fff';
+            ctx.fillText(`Final Score: ${score}`, GAME_WIDTH / 2, GAME_HEIGHT / 2 + 10);
+            ctx.fillText("Click or Press Space to Restart", GAME_WIDTH / 2, GAME_HEIGHT / 2 + 50);
+
+            // Re-enable click handler for restart
+            document.getElementById('gameCanvas').onclick = startGame;
+        }
+
+
+        /** Initializes the game state and starts the loop */
+        function startGame() {
+            // Reset all variables
+            bird = { x: 50, y: GAME_HEIGHT / 2 - 30, velocity: 0, radius: 20 };
+            pipes = [];
+            score = 0;
+            gameRunning = true;
+            scoreDisplay.textContent = `Score: 0`;
+            // Re-attach the click listener for jumping/starting
+             document.getElementById('gameCanvas').onclick = handleJumpOrStart;
+
+            // Start the loop if it wasn't running
+            if (typeof animationFrameId === 'undefined') {
+                gameLoop();
+            }
+        }
+
+
+        // --- INPUT HANDLING ---
+
+        function handleJumpOrStart(event) {
+            if (!gameRunning && event.type !== "click") { // If game is over, treat any click as a restart trigger
+                 startGame();
+                 return;
+            }
+            jump();
+        }
+
+
+        // Attach listeners for spacebar and mouse clicks
+        document.addEventListener('keydown', (e) => {
+            if (e.code === 'Space') {
+                handleJumpOrStart(e); // Use the existing handler logic
+            }
+        });
+
+        canvas.addEventListener('click', handleJumpOrStart);
+
+
+        // Start the game automatically when the script loads
+        startGame(); 
+    </script>
+</body>
+</html>
